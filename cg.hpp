@@ -107,7 +107,6 @@ static_assert(sizeof(QuantizedVertex) == 14, "QuantizedVertex size mismatch");
 // ----------------------------------------------------------------------------
 class IndexCompressor {
 public:
-    // Compress triangle list indices (3 indices per triangle)
     static std::vector<uint8_t> compress(std::span<const uint32_t> indices) {
         std::vector<uint8_t> out;
         if (indices.empty()) return out;
@@ -115,11 +114,9 @@ public:
         size_t triCount = indices.size() / 3;
         out.push_back(1); // Version
         
-        // Store base index (first vertex of first triangle)
         auto baseVar = encodeVarInt(indices[0]);
         out.insert(out.end(), baseVar.begin(), baseVar.end());
         
-        // Prediction buffer: last two vertices of previous triangle
         uint32_t prev[2] = { indices[0], indices[1] };
         uint32_t lastIndex = indices[0];
         
@@ -128,82 +125,47 @@ public:
             uint32_t i1 = indices[t*3 + 1];
             uint32_t i2 = indices[t*3 + 2];
             
-            if (t == 0) {
-                // First triangle: store raw deltas from base
-                encodeDelta(out, i0, lastIndex);
-                encodeDelta(out, i1, i0);
-                encodeDelta(out, i2, i1);
-                prev[0] = i1; prev[1] = i2;
-                lastIndex = i2;
-                continue;
-            }
+            // Always encode 3 deltas. Use prediction to minimize delta size.
+            uint32_t pred0 = (t == 0) ? lastIndex : prev[1];
+            encodeDelta(out, i0, pred0);
+            encodeDelta(out, i1, i0);
+            encodeDelta(out, i2, i1);
             
-            // Parallelogram prediction: predicted = prev[0] + prev[1] - prev[2]?
-            // Actually common pattern: i0 often equals prev[1] (strip continuation)
-            uint32_t pred = prev[1];  // Most common: next triangle shares edge
-            
-            if (i0 == prev[1]) {
-                // Standard strip: i0 = prev[1], i1 = prev[0], i2 = new
-                encodeDelta(out, i1, pred);
-                encodeDelta(out, i2, i1);
-                prev[0] = i1; prev[1] = i2;
-                lastIndex = i2;
-            } else if (i1 == prev[1]) {
-                // Rotated strip
-                encodeDelta(out, i0, pred);
-                encodeDelta(out, i2, i0);
-                prev[0] = i0; prev[1] = i2;
-                lastIndex = i2;
-            } else {
-                // No prediction: store raw deltas
-                encodeDelta(out, i0, lastIndex);
-                encodeDelta(out, i1, i0);
-                encodeDelta(out, i2, i1);
-                prev[0] = i1; prev[1] = i2;
-                lastIndex = i2;
-            }
+            prev[0] = i1; prev[1] = i2;
+            lastIndex = i2;
         }
         return out;
     }
-    
     static std::vector<uint32_t> decompress(std::span<const uint8_t> data) {
         std::vector<uint32_t> out;
         if (data.empty() || data[0] != 1) return out;
         data = data.subspan(1);
         
         uint64_t base = decodeVarInt(data);
-        
         uint32_t lastIndex = uint32_t(base);
         uint32_t prev[2] = {0, 0};
         size_t triCount = 0;
         
         while (!data.empty()) {
-            uint32_t i0 = (triCount == 0) ? uint32_t(base) : decodeDelta(data, lastIndex);
-            uint32_t i0 = decodeDelta(data, lastIndex);
+            uint32_t pred0 = (triCount == 0) ? lastIndex : prev[1];
+            uint32_t i0 = decodeDelta(data, pred0);
             if (data.empty()) break;
             uint32_t i1 = decodeDelta(data, i0);
             if (data.empty()) break;
             uint32_t i2 = decodeDelta(data, i1);
             
-            if (triCount == 0) {
-                out.push_back(i0); out.push_back(i1); out.push_back(i2);
-                prev[0] = i1; prev[1] = i2;
-            } else if (i0 == prev[1]) {
-                out.push_back(i1); out.push_back(i2);
-                prev[0] = i1; prev[1] = i2;
-            } else if (i1 == prev[1]) {
-                out.push_back(i0); out.push_back(i2);
-                prev[0] = i0; prev[1] = i2;
-            } else {
-                out.push_back(i0); out.push_back(i1); out.push_back(i2);
-                prev[0] = i1; prev[1] = i2;
-            }
+            // Always push exactly 3 indices to maintain valid triangle topology
+            out.push_back(i0); 
+            out.push_back(i1); 
+            out.push_back(i2);
+            
+            prev[0] = i1; prev[1] = i2;
             lastIndex = i2;
             triCount++;
         }
         return out;
     }
-    
+
 private:
     static void encodeDelta(std::vector<uint8_t>& out, uint32_t value, uint32_t pred) {
         int64_t delta = int64_t(value) - int64_t(pred);
