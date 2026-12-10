@@ -112,7 +112,7 @@ If `delta == 0`, VarInt still writes `0x00` (1 byte). For 7 components per verte
 ### **Final Verdict**
 Your implementation is an excellent **lightweight, high-speed alternative** to Draco for controlled pipelines. It is not meant to beat Draco in raw compression ratio (due to the lack of arithmetic coding and Kd-tree sorting), but it wins decisively in simplicity, compile time, and decode speed. Adding a pre-compression spatial sort to your asset pipeline will make it highly competitive for real-time streaming use cases.
 
-
+```cpp
 // CGAssetContainer.hpp
 // Author: Anthony Matarazzo (c) 2026
 // Production-grade asset container with advanced geometry compression
@@ -528,3 +528,4 @@ private:
 };
 
 } // namespace CG
+```cpp
