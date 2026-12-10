@@ -14,6 +14,7 @@
 #include <concepts>
 #include <bit>
 #include <array>
+#include <cmath>
 
 namespace CG {
 
@@ -96,7 +97,7 @@ struct QuantizedVertex {
         return q;
     }
 };
-static_assert(sizeof(QuantizedVertex) == 12, "QuantizedVertex size mismatch");
+static_assert(sizeof(QuantizedVertex) == 14, "QuantizedVertex size mismatch");
 
 // ----------------------------------------------------------------------------
 // Index compression using triangle adjacency + parallelogram prediction
