@@ -16,6 +16,8 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <stdexcept>
+#include <limits>
 
 namespace CG {
 
@@ -57,6 +59,7 @@ inline uint64_t decodeVarInt(std::span<const uint8_t>& data) {
     data = data.subspan(pos);
     return result;
 }
+
 // ----------------------------------------------------------------------------
 // ZigZag encoding for signed integers (to make VarInt efficient)
 // ----------------------------------------------------------------------------
@@ -375,6 +378,10 @@ public:
     
     void addMesh(const std::string& name, std::span<const VertexType> vertices, std::span<const IndexType> indices) {
         MeshInfo info;
+        if (vertices.size() > std::numeric_limits<uint32_t>::max() ||
+            indices.size() > std::numeric_limits<uint32_t>::max()) {
+            throw std::length_error("Mesh exceeds supported element count");
+        }    
         info.name = name;
         info.vertexCount = vertices.size();
         info.indexCount = indices.size();
