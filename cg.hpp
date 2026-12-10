@@ -48,7 +48,7 @@ inline uint64_t decodeVarInt(std::span<const uint8_t>& data) {
     uint64_t result = 0;
     int shift = 0;
     size_t pos = 0;
-    while (pos < data.size()) {
+    while (pos < data.size() && shift < 64) { // Added shift < 64
         uint8_t byte = data[pos++];
         result |= (uint64_t(byte & 0x7F) << shift);
         shift += 7;
@@ -57,7 +57,6 @@ inline uint64_t decodeVarInt(std::span<const uint8_t>& data) {
     data = data.subspan(pos);
     return result;
 }
-
 // ----------------------------------------------------------------------------
 // ZigZag encoding for signed integers (to make VarInt efficient)
 // ----------------------------------------------------------------------------
@@ -67,7 +66,6 @@ inline uint64_t zigZagEncode(int64_t value) {
 inline int64_t zigZagDecode(uint64_t value) {
     return (static_cast<uint64_t>(value) >> 1) ^ -int64_t(static_cast<uint64_t>(value) & 1);
 }
-
 // ----------------------------------------------------------------------------
 // Quantized vertex attribute (3D position, 16 bits per component)
 // ----------------------------------------------------------------------------
@@ -77,21 +75,31 @@ struct QuantizedVertex {
     uint16_t tu, tv;            // 16-bit quantized UV
     
     static QuantizedVertex fromFloat(const float pos[3], const float norm[3], const float uv[2],
-                                     const float posMin[3], const float posMax[3]) {
+                                      const float posMin[3], const float posMax[3]) {
         QuantizedVertex q;
-        // Position quantization
+        // Position quantization (Fixed Div-by-Zero and UB pointer arithmetic)
         for (int i = 0; i < 3; ++i) {
-            float t = (pos[i] - posMin[i]) / (posMax[i] - posMin[i]);
+            float range = posMax[i] - posMin[i];
+            float t = (range > 0.0f) ? (pos[i] - posMin[i]) / range : 0.0f;
             uint16_t val = uint16_t(std::clamp(t, 0.0f, 1.0f) * 65535.0f);
-            (&q.x)[i] = val;
+            if (i == 0) q.x = val;
+            else if (i == 1) q.y = val;
+            else q.z = val;
         }
-        // Octahedral normal encoding
+        // Octahedral normal encoding (Fixed Div-by-Zero and Math Bug)
         float nx = norm[0], ny = norm[1], nz = norm[2];
         float len = std::sqrt(nx*nx + ny*ny + nz*nz);
         if (len > 0) { nx /= len; ny /= len; nz /= len; }
-        float n1 = nx / (std::abs(nx) + std::abs(ny) + std::abs(nz));
-        float n2 = ny / (std::abs(nx) + std::abs(ny) + std::abs(nz));
-        if (nz < 0) { n1 = (1 - std::abs(n2)) * (n1 >= 0 ? 1 : -1); n2 = (1 - std::abs(n1)) * (n2 >= 0 ? 1 : -1); }
+        
+        float denom = std::abs(nx) + std::abs(ny) + std::abs(nz);
+        float n1 = (denom > 0.0f) ? nx / denom : 0.0f;
+        float n2 = (denom > 0.0f) ? ny / denom : 0.0f;
+        
+        if (nz < 0) {
+            float o1 = n1, o2 = n2; // Store originals before overwriting
+            n1 = (1.0f - std::abs(o2)) * (o1 >= 0 ? 1 : -1);
+            n2 = (1.0f - std::abs(o1)) * (o2 >= 0 ? 1 : -1);
+        }
         q.nx = uint16_t((n1 * 0.5f + 0.5f) * 65535.0f);
         q.ny = uint16_t((n2 * 0.5f + 0.5f) * 65535.0f);
         // UV quantization (16-bit)
@@ -136,6 +144,7 @@ public:
         }
         return out;
     }
+    
     static std::vector<uint32_t> decompress(std::span<const uint8_t> data) {
         std::vector<uint32_t> out;
         if (data.empty() || data[0] != 1) return out;
