@@ -172,7 +172,6 @@ public:
         data = data.subspan(1);
         
         uint64_t base = decodeVarInt(data);
-        out.push_back(uint32_t(base));
         
         uint32_t lastIndex = uint32_t(base);
         uint32_t prev[2] = {0, 0};
@@ -180,6 +179,7 @@ public:
         
         while (!data.empty()) {
             uint32_t i0 = (triCount == 0) ? uint32_t(base) : decodeDelta(data, lastIndex);
+            uint32_t i0 = decodeDelta(data, lastIndex);
             if (data.empty()) break;
             uint32_t i1 = decodeDelta(data, i0);
             if (data.empty()) break;
@@ -229,15 +229,24 @@ public:
         float posMin[3];
         float posMax[3];
     };
-    
-    static std::vector<uint8_t> compress(std::span<const QuantizedVertex> vertices) {
+
+    static std::vector<uint8_t> compress(std::span<const QuantizedVertex> vertices, const float posMin[3], const float posMax[3]) {  
         std::vector<uint8_t> out;
         if (vertices.empty()) return out;
         
         // Version + flag byte (interleaved attributes)
         out.push_back(2);
-        out.push_back(0x07); // Flags: x,y,z,nx,ny,tu,tv all present
+        out.push_back(0x7F); // Flags: x,y,z,nx,ny,tu,tv all present
         
+        // Serialize bounding box
+        auto appendFloat = [&](float f) {
+            uint32_t bits = std::bit_cast<uint32_t>(f);
+            toLittleEndian(bits);
+            out.insert(out.end(), reinterpret_cast<const uint8_t*>(&bits), reinterpret_cast<const uint8_t*>(&bits) + sizeof(bits));
+        };
+        for(int i=0; i<3; ++i) appendFloat(posMin[i]);
+        for(int i=0; i<3; ++i) appendFloat(posMax[i]);
+
         // Store vertex count as VarInt
         auto countVar = encodeVarInt(vertices.size());
         out.insert(out.end(), countVar.begin(), countVar.end());
@@ -262,12 +271,23 @@ public:
         }
         return out;
     }
-    
-    static std::vector<QuantizedVertex> decompress(std::span<const uint8_t> data) {
+    static std::vector<QuantizedVertex> decompress(std::span<const uint8_t> data, float posMin[3], float posMax[3]) {
         std::vector<QuantizedVertex> out;
         if (data.size() < 2 || data[0] != 2) return out;
         
         data = data.subspan(2); // skip version & flags
+        
+        auto readFloat = [&]() -> float {
+            if (data.size() < 4) return 0.0f;
+            uint32_t bits;
+            std::memcpy(&bits, data.data(), 4);
+            toLittleEndian(bits);
+            data = data.subspan(4);
+            return std::bit_cast<float>(bits);
+        };
+        for(int i=0; i<3; ++i) posMin[i] = readFloat();
+        for(int i=0; i<3; ++i) posMax[i] = readFloat();
+
         uint64_t count = decodeVarInt(data);
         out.reserve(count);
         
@@ -338,6 +358,11 @@ public:
                                   const std::vector<float>& uvs,
                                   const std::vector<uint32_t>& indices) {
         MeshData result;
+        // Validate input sizes to prevent out-of-bounds access
+        if (positions.empty() || normals.size() < positions.size() || uvs.size() < (positions.size() / 3) * 2) {
+            return result; 
+        }
+        
         // Compute bounds
         result.posMin[0] = result.posMin[1] = result.posMin[2] = 1e30f;
         result.posMax[0] = result.posMax[1] = result.posMax[2] = -1e30f;
