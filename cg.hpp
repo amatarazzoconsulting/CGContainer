@@ -15,15 +15,18 @@
 #include <bit>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace CG {
 
 // ----------------------------------------------------------------------------
 // Platform utilities
 // ----------------------------------------------------------------------------
-inline void toLittleEndian(uint8_t* data, size_t size) {
+template<typename T>
+inline void toLittleEndian(T& value) {
     if constexpr (std::endian::native == std::endian::big) {
-        std::reverse(data, data + size);
+        uint8_t* bytes = reinterpret_cast<uint8_t*>(&value);
+        std::reverse(bytes, bytes + sizeof(T));
     }
 }
 
@@ -59,10 +62,10 @@ inline uint64_t decodeVarInt(std::span<const uint8_t>& data) {
 // ZigZag encoding for signed integers (to make VarInt efficient)
 // ----------------------------------------------------------------------------
 inline uint64_t zigZagEncode(int64_t value) {
-    return (value << 1) ^ (value >> 63);
+    return (static_cast<uint64_t>(value) << 1) ^ (static_cast<uint64_t>(value) >> 63);
 }
 inline int64_t zigZagDecode(uint64_t value) {
-    return (value >> 1) ^ -int64_t(value & 1);
+    return (static_cast<uint64_t>(value) >> 1) ^ -int64_t(static_cast<uint64_t>(value) & 1);
 }
 
 // ----------------------------------------------------------------------------
